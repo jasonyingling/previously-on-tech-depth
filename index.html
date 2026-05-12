@@ -1,0 +1,147 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Previously On Tech - 3D TV</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body {
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      min-height: 100vh;
+      background: #1a1a1a;
+      overflow: hidden;
+    }
+    #container {
+      position: relative;
+      cursor: crosshair;
+    }
+    canvas {
+      display: block;
+      max-width: 90vw;
+      max-height: 90vh;
+    }
+  </style>
+</head>
+<body>
+  <div id="container">
+    <canvas id="output"></canvas>
+  </div>
+
+  <script>
+    const canvas = document.getElementById('output');
+    const ctx = canvas.getContext('2d');
+
+    // Load both images in parallel
+    const img = new Image();
+    const depthImg = new Image();
+    let imgLoaded = false;
+    let depthLoaded = false;
+
+    img.src = 'previously-on-tech-optimized.jpg';
+    depthImg.src = 'depth-map-angled-optimized.jpg';
+
+    img.onload = () => { imgLoaded = true; tryStart(); };
+    depthImg.onload = () => { depthLoaded = true; tryStart(); };
+
+    // Mouse position normalized to -1..1 from center
+    let mouseX = 0;
+    let mouseY = 0;
+    let smoothX = 0;
+    let smoothY = 0;
+
+    // Max pixel displacement
+    const MAX_SHIFT = 15;
+    // Smoothing factor (lower = smoother)
+    const SMOOTH = 0.06;
+
+    function tryStart() {
+      if (!imgLoaded || !depthLoaded) return;
+
+      // Crop region (trim whitespace from sides)
+      // Full image is 2846x1504
+      const cropX = Math.round(img.width * 0.10);
+      const cropY = 0;
+      const cropW = Math.round(img.width * 0.80);
+      const cropH = img.height;
+
+      canvas.width = cropW;
+      canvas.height = cropH;
+
+      // Get original image pixels
+      const origCanvas = document.createElement('canvas');
+      origCanvas.width = img.width;
+      origCanvas.height = img.height;
+      const origCtx = origCanvas.getContext('2d');
+      origCtx.drawImage(img, 0, 0);
+      const origData = origCtx.getImageData(0, 0, img.width, img.height);
+
+      // Get depth map pixels (scale to match if needed)
+      const depthCanvas = document.createElement('canvas');
+      depthCanvas.width = img.width;
+      depthCanvas.height = img.height;
+      const depthCtx = depthCanvas.getContext('2d');
+      depthCtx.drawImage(depthImg, 0, 0, img.width, img.height);
+      const depthData = depthCtx.getImageData(0, 0, img.width, img.height);
+
+      // Extract depth values (use red channel since it's grayscale)
+      const fullW = img.width;
+      const depthMap = new Uint8Array(fullW * img.height);
+      for (let i = 0; i < fullW * img.height; i++) {
+        depthMap[i] = depthData.data[i * 4];
+      }
+
+      function render() {
+        smoothX += (mouseX - smoothX) * SMOOTH;
+        smoothY += (mouseY - smoothY) * SMOOTH;
+
+        const output = ctx.createImageData(cropW, cropH);
+        const src = origData.data;
+        const dst = output.data;
+
+        for (let y = 0; y < cropH; y++) {
+          for (let x = 0; x < cropW; x++) {
+            // Map cropped coords back to full image
+            const fullX = x + cropX;
+            const fullY = y + cropY;
+            const fullI = fullY * fullW + fullX;
+            const depth = depthMap[fullI] / 255;
+
+            const dx = Math.round(smoothX * MAX_SHIFT * depth);
+            const dy = Math.round(smoothY * MAX_SHIFT * depth);
+
+            let sx = Math.max(0, Math.min(fullW - 1, fullX - dx));
+            let sy = Math.max(0, Math.min(img.height - 1, fullY - dy));
+
+            const si = (sy * fullW + sx) * 4;
+            const di = (y * cropW + x) * 4;
+
+            dst[di]     = src[si];
+            dst[di + 1] = src[si + 1];
+            dst[di + 2] = src[si + 2];
+            dst[di + 3] = src[si + 3];
+          }
+        }
+
+        ctx.putImageData(output, 0, 0);
+        requestAnimationFrame(render);
+      }
+
+      render();
+    }
+
+    // Track mouse relative to the canvas center
+    document.addEventListener('mousemove', (e) => {
+      const rect = canvas.getBoundingClientRect();
+      const cx = rect.left + rect.width / 2;
+      const cy = rect.top + rect.height / 2;
+      mouseX = (e.clientX - cx) / (rect.width / 2);
+      mouseY = (e.clientY - cy) / (rect.height / 2);
+      mouseX = Math.max(-1, Math.min(1, mouseX));
+      mouseY = Math.max(-1, Math.min(1, mouseY));
+    });
+  </script>
+</body>
+</html>
